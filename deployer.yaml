@@ -1,0 +1,15 @@
+version: 1
+
+github:
+  enabled: true
+  owner: SuperJMN
+  repo: DotnetPackaging.Exe.Installer
+  token:
+    from: env
+    name: GITHUB_TOKEN
+  outputDir: artifacts
+  packages:
+    - project: src/DotnetPackaging.Exe.Installer/DotnetPackaging.Exe.Installer.csproj
+      formats:
+        - type: windows-single-file
+          arch: [x64, arm64]
