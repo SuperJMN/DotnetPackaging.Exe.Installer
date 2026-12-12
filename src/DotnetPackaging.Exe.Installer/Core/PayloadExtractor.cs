@@ -267,8 +267,7 @@ internal static class PayloadExtractor
 
             Directory.CreateDirectory(targetDirectory);
 
-            using var stream = payload.Content.ToStreamSeekable();
-            using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
+            using var archive = payload.OpenArchive();
 
             var contentEntries = archive.Entries
                 .Where(IsContentEntry)
@@ -334,8 +333,7 @@ internal static class PayloadExtractor
         {
             Directory.CreateDirectory(destinationDirectory);
 
-            using var stream = payload.Content.ToStreamSeekable();
-            using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
+            using var archive = payload.OpenArchive();
             var entry = archive.GetEntry(SupportUninstallerEntry);
             if (entry is null)
             {
@@ -370,7 +368,7 @@ internal static class PayloadExtractor
             .Bind(bytes => ReadMetadata(bytes)
                 .Map(payloadMetadata => new InstallerPayload(
                     payloadMetadata.Metadata,
-                    ByteSource.FromBytes(bytes),
+                    bytes,
                     location.TempDir,
                     payloadMetadata.ContentSizeBytes,
                     ExtractLogo(bytes))));
@@ -766,10 +764,14 @@ internal static class PayloadExtractor
 
             var payloadMetadata = payloadMetadataResult.Value;
 
-            return new InstallerPayload(metadata, ByteSource.FromBytes(payloadBytes), tempDir, payloadMetadata.ContentSizeBytes, SampleData.Logo().AsMaybe());
+            return new InstallerPayload(metadata, payloadBytes, tempDir, payloadMetadata.ContentSizeBytes, SampleData.Logo().AsMaybe());
         }, ex => $"Failed to create debug payload: {ex.Message}");
     }
 #endif
 }
 
-public sealed record InstallerPayload(InstallerMetadata Metadata, IByteSource Content, string WorkingDirectory, long ContentSizeBytes, Maybe<IByteSource> Logo);
+/// <param name="Archive">The payload's zip archive, held in memory so that each read opens it without copying it.</param>
+public sealed record InstallerPayload(InstallerMetadata Metadata, byte[] Archive, string WorkingDirectory, long ContentSizeBytes, Maybe<IByteSource> Logo)
+{
+    public ZipArchive OpenArchive() => new(new MemoryStream(Archive, writable: false), ZipArchiveMode.Read, leaveOpen: false);
+}

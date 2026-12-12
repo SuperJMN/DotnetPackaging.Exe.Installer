@@ -30,7 +30,8 @@ public sealed class WelcomeViewModel : ReactiveValidationObject, IWelcomeViewMod
 
         Logo = LoadLogo
             .Successes()
-            .Select(logoBytes => logoBytes.Match(BrandingLogoFactory.FromBytes, () => (IImage?)null))
+            .SelectMany(logoBytes => logoBytes.Match(BrandingLogoFactory.FromBytes, () => Task.FromResult<IImage?>(null)))
+            .ObserveOn(ReactiveUI.RxSchedulers.MainThreadScheduler)
             .ToReadOnlyReactivePropertySlim();
     }
 
