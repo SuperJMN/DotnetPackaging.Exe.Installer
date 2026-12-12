@@ -6,7 +6,6 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using DotnetPackaging.Exe.Installer.Core;
 using Serilog;
-using Zafiro.DivineBytes;
 using Uninstaller = DotnetPackaging.Exe.Installer.Flows.Uninstallation.Uninstaller;
 
 namespace DotnetPackaging.Exe.Installer;
@@ -121,8 +120,7 @@ public sealed class App : Application
 
                 if (!string.IsNullOrWhiteSpace(dumpRawPath))
                 {
-                    using var stream = payload.Value.Content.ToStreamSeekable();
-                    using var zip = new ZipArchive(stream, ZipArchiveMode.Read, false);
+                    using var zip = payload.Value.OpenArchive();
                     var entry = zip.GetEntry("metadata.json");
                     if (entry is null)
                     {

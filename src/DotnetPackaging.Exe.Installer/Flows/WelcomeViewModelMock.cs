@@ -29,7 +29,8 @@ public class WelcomeViewModelMock : IWelcomeViewModel
 
         Logo = LoadLogo
             .Successes()
-            .Select(logoBytes => logoBytes.Match(BrandingLogoFactory.FromBytes, () => null))
+            .SelectMany(logoBytes => logoBytes.Match(BrandingLogoFactory.FromBytes, () => Task.FromResult<IImage?>(null)))
+            .ObserveOn(ReactiveUI.RxSchedulers.MainThreadScheduler)
             .ToReadOnlyReactivePropertySlim();
     }
 

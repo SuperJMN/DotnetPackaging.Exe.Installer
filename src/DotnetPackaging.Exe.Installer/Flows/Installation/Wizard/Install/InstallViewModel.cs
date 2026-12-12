@@ -61,7 +61,7 @@ public class InstallViewModel
 
             Log.Information("Contents copied successfully, registering installation");
 
-            var installResult = Core.Installer.Install(installDirectory, installerMetadata, payloadSize, logo, uninstallerResult.Value)
+            var installResult = await Core.Installer.Install(installDirectory, installerMetadata, payloadSize, logo, uninstallerResult.Value)
                 .Map(exePath => new InstallationResult(installerMetadata, installDirectory, exePath))
                 .Bind(result => InstallationRegistry.Register(result).Map(() => result));
 

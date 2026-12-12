@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using CSharpFunctionalExtensions;
 using DotnetPackaging.Exe.Installer.Core;
 using FluentAssertions;
 using Zafiro.DivineBytes;
@@ -94,15 +95,60 @@ public class PayloadExtractorTests
             logoResult.IsSuccess.Should().BeTrue();
             logoResult.Value.HasValue.Should().BeTrue();
 
-            await using var logoStream = logoResult.Value.Value.ToStreamSeekable();
-            await using var buffer = new MemoryStream();
-            await logoStream.CopyToAsync(buffer);
-            buffer.ToArray().Should().Equal(logoBytes);
+            var logoContent = await logoResult.Value.Value.ReadAll();
+            logoContent.IsSuccess.Should().BeTrue(logoContent.IsFailure ? logoContent.Error : string.Empty);
+            logoContent.Value.Should().Equal(logoBytes);
         }
         finally
         {
             Directory.Delete(tempDir.FullName, true);
         }
+    }
+
+    [Fact]
+    public void Payload_content_and_uninstaller_are_extracted_from_the_same_archive()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("dp-extract-");
+        try
+        {
+            var metadata = new InstallerMetadata("com.test.extract", "Test Extract", "1.0.0", "Test Vendor");
+            var archive = CreateZip(
+                ("metadata.json", "{}"),
+                ("Content/App.exe", "app"),
+                ("Content/Data/readme.txt", "readme"),
+                ("Support/Uninstaller.exe", "uninstaller"));
+            var payload = new InstallerPayload(metadata, archive, tempDir.FullName, 9, Maybe<IByteSource>.None);
+            var installDir = IOPath.Combine(tempDir.FullName, "App");
+
+            var copied = PayloadExtractor.CopyContentTo(payload, installDir, null);
+            var uninstaller = PayloadExtractor.CopyUninstallerTo(payload, IOPath.Combine(installDir, "Uninstall"));
+
+            copied.IsSuccess.Should().BeTrue(copied.IsFailure ? copied.Error : string.Empty);
+            File.ReadAllText(IOPath.Combine(installDir, "App.exe")).Should().Be("app");
+            File.ReadAllText(IOPath.Combine(installDir, "Data", "readme.txt")).Should().Be("readme");
+            uninstaller.IsSuccess.Should().BeTrue(uninstaller.IsFailure ? uninstaller.Error : string.Empty);
+            uninstaller.Value.Should().Be(Maybe.From(IOPath.Combine(installDir, "Uninstall", "Uninstaller.exe")));
+            File.ReadAllText(uninstaller.Value.Value).Should().Be("uninstaller");
+        }
+        finally
+        {
+            Directory.Delete(tempDir.FullName, true);
+        }
+    }
+
+    private static byte[] CreateZip(params (string Name, string Text)[] entries)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, text) in entries)
+            {
+                using var entry = zip.CreateEntry(name).Open();
+                entry.Write(Encoding.UTF8.GetBytes(text));
+            }
+        }
+
+        return ms.ToArray();
     }
 
     private static byte[] CreateMinimalPe(int totalSize = 512)

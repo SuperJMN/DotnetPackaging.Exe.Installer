@@ -8,7 +8,7 @@ namespace DotnetPackaging.Exe.Installer.Core;
 
 internal static class Installer
 {
-    public static Result<string> Install(
+    public static Task<Result<string>> Install(
         string targetDir,
         InstallerMetadata meta,
         long payloadSizeBytes,
@@ -20,7 +20,7 @@ internal static class Installer
             .Tap(exePath => RegisterUninstaller(targetDir, meta, exePath, payloadSizeBytes, logo, providedUninstaller));
     }
 
-    private static void RegisterUninstaller(
+    private static async Task RegisterUninstaller(
         string targetDir,
         InstallerMetadata meta,
         string mainExePath,
@@ -34,7 +34,7 @@ internal static class Installer
         }
 
         PersistMetadata(targetDir, meta);
-        PersistLogo(targetDir, logo);
+        await PersistLogo(targetDir, logo);
 
         // Strategy:
         // 1. Copy full installer as Uninstall.exe to "Uninstall" subdirectory to avoid DLL locks/conflicts with main app
@@ -45,7 +45,7 @@ internal static class Installer
             var uninstallDir = Path.Combine(targetDir, "Uninstall");
             Directory.CreateDirectory(uninstallDir);
             PersistMetadata(uninstallDir, meta);
-            PersistLogo(uninstallDir, logo);
+            await PersistLogo(uninstallDir, logo);
 
             var uninstallerPath = ResolveUninstallerPath(providedUninstaller, uninstallDir);
             if (uninstallerPath.HasNoValue)
@@ -91,23 +91,17 @@ internal static class Installer
         }
     }
 
-    private static void PersistLogo(string directory, Maybe<IByteSource> logo)
+    private static async Task PersistLogo(string directory, Maybe<IByteSource> logo)
     {
         if (logo.HasNoValue)
         {
             return;
         }
 
-        try
+        var written = await logo.Value.WriteTo(Path.Combine(directory, "logo.png")).ConfigureAwait(false);
+        if (written.IsFailure)
         {
-            var logoPath = Path.Combine(directory, "logo.png");
-            using var source = logo.Value.ToStreamSeekable();
-            using var destination = File.Open(logoPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            source.CopyTo(destination);
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Failed to persist logo to {Directory}", directory);
+            Log.Warning("Failed to persist logo to {Directory}: {Error}", directory, written.Error);
         }
     }
 
