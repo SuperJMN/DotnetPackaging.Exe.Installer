@@ -45,6 +45,7 @@ internal static class Program
         => AppBuilder.Configure<App>()
             .UseWin32()
             .UseSkia()
+            .UseHarfBuzz()
 #if DEBUG
             .UseMcpDiagnostics()
 #endif
