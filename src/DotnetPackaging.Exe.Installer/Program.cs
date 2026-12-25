@@ -1,4 +1,5 @@
 using Avalonia;
+using CSharpFunctionalExtensions;
 using DotnetPackaging.Exe.Installer.Core;
 using ReactiveUI.Avalonia;
 using Serilog;
@@ -10,7 +11,7 @@ namespace DotnetPackaging.Exe.Installer;
 
 internal static class Program
 {
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
 #if DEBUG
         // Emergency early log before anything else
@@ -22,17 +23,30 @@ internal static class Program
         catch { /* absolute best effort */ }
 #endif
 
-        var isUninstaller = args.Any(arg => string.Equals(arg, "--uninstall", StringComparison.OrdinalIgnoreCase));
-        LoggerSetup.ConfigureLogger(isUninstaller);
+        var commandLine = CommandLine.Parse(args);
+        LoggerSetup.ConfigureLogger(commandLine.Map(line => line.Uninstall).GetValueOrDefault(false));
 
         try
         {
             Log.Information("Starting with args: {Args}", args);
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, shutdownMode: Avalonia.Controls.ShutdownMode.OnMainWindowClose);
+
+            if (commandLine.IsFailure)
+            {
+                Log.Error("Invalid command line: {Error}", commandLine.Error);
+                return 1;
+            }
+
+            if (commandLine.Value.Silent)
+            {
+                return SilentMode.Run(commandLine.Value).GetAwaiter().GetResult().IsSuccess ? 0 : 1;
+            }
+
+            return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, shutdownMode: Avalonia.Controls.ShutdownMode.OnMainWindowClose);
         }
         catch (Exception ex)
         {
             Log.Fatal(ex, "Application crashed");
+            return 1;
         }
         finally
         {

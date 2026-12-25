@@ -1,4 +1,5 @@
 using Avalonia.Controls.ApplicationLifetimes;
+using CSharpFunctionalExtensions;
 using DotnetPackaging.Exe.Installer.Core;
 using DotnetPackaging.Exe.Installer.Flows.Uninstallation.Wizard;
 using Serilog;
@@ -28,18 +29,22 @@ internal static class Uninstaller
             Log.Information("Uninstallation launched");
 
             var dialog = new DesktopDialog();
-            var payload = ResolvePayload();
+            var payload = UninstallerPayload.Resolve();
             var wizard = new UninstallWizard(payload).CreateWizard();
 
             Log.Information("Wizard created, resolving title");
             var title = await ResolveWindowTitle(payload);
             Log.Information("Title resolved: {Title}", title);
 
+            var installation = await payload.GetMetadata().Bind(metadata => InstallationRegistry.Get(metadata.AppId));
+
             await wizard.ShowInDialog(dialog, title);
             Log.Information("Wizard dialog finished");
 
-            await TryTriggerSelfDestruct(payload);
-            Log.Information("Self-destruct triggered");
+            // The wizard can also be cancelled: the application is gone only when its record is
+            installation
+                .Ensure(record => InstallationRegistry.Get(record.AppId).IsFailure, "The application was not uninstalled")
+                .Tap(record => SelfDestruct.IfRunningFrom(record.InstallDirectory));
         }
         catch (Exception ex)
         {
@@ -48,89 +53,6 @@ internal static class Uninstaller
             throw;
         }
     }
-
-    private static IInstallerPayload ResolvePayload()
-    {
-        var payloadResult = MetadataFilePayload.FromProcessDirectory();
-        if (payloadResult.IsSuccess)
-        {
-            Log.Information("Using metadata.json from installation directory");
-            return payloadResult.Value;
-        }
-
-        Log.Warning("metadata.json not found: {Error}. Using fallback payload", payloadResult.Error);
-        // For uninstaller, we create a minimal payload that only provides metadata reading from disk
-        // If that fails, DefaultInstallerPayload will try to load embedded resources which won't exist
-        // but that's OK - the wizard will handle missing metadata gracefully
-        return new DefaultInstallerPayload();
-    }
-
-    private static async Task TryTriggerSelfDestruct(IInstallerPayload payload)
-    {
-        var meta = await payload.GetMetadata();
-        if (meta.IsFailure)
-        {
-            return;
-        }
-
-        var appId = meta.Value.AppId;
-        var installation = InstallationRegistry.Get(appId);
-
-        // If installation is missing, it means it was successfully removed (or never existed)
-        // Check if we are running from the typical install location to decide if we should self-destruct
-        if (installation.IsFailure && Environment.ProcessPath is { } path)
-        {
-            var directory = Path.GetDirectoryName(path);
-            if (directory != null)
-            {
-                // We schedule self-destruct.
-                // If we are in "Uninstall" subdirectory, we want to remove the parent (root) as well.
-                if (Path.GetFileName(directory).Equals("Uninstall", StringComparison.OrdinalIgnoreCase))
-                {
-                    var parent = Directory.GetParent(directory);
-                    if (parent != null && IsDefaultInstallRoot(meta.Value, parent.FullName))
-                    {
-                        // Delete the parent (Installation Root) which contains the Uninstall folder
-                        SelfDestruct.Schedule(path, parent.FullName);
-                        return;
-                    }
-                }
-
-                // Fallback: just delete the directory we are in
-                SelfDestruct.Schedule(path, directory);
-            }
-        }
-    }
-
-    private static bool IsDefaultInstallRoot(InstallerMetadata metadata, string directory)
-    {
-        var baseDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Programs");
-        var vendorPart = SanitizePathPart(metadata.Vendor);
-        var appPart = SanitizePathPart(metadata.ApplicationName);
-
-        var expectedRoot = string.Equals(vendorPart, appPart, StringComparison.OrdinalIgnoreCase) ||
-                           string.IsNullOrWhiteSpace(vendorPart)
-            ? Path.Combine(baseDir, appPart)
-            : Path.Combine(baseDir, vendorPart, appPart);
-
-        return string.Equals(directory, expectedRoot, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string SanitizePathPart(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return "App";
-        }
-
-        var invalid = Path.GetInvalidFileNameChars();
-        var sanitized = new string(text.Where(c => !invalid.Contains(c)).ToArray());
-
-        return string.IsNullOrWhiteSpace(sanitized) ? "App" : sanitized;
-    }
-
 
     private static async Task<string> ResolveWindowTitle(IInstallerPayload payload)
     {
