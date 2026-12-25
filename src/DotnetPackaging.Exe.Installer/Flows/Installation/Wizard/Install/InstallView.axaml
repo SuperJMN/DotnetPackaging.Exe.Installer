@@ -19,6 +19,7 @@
             <TextBlock TextWrapping="Wrap" Margin="14 0" IsVisible="{Binding !Install.IsExecuting^, FallbackValue=True}">We will now install the application. Click Install to proceed with the installation.</TextBlock>
             <TextBlock HorizontalAlignment="Center" IsVisible="{Binding Install.IsExecuting^, FallbackValue=False}">Installing...</TextBlock>
         </Panel>
+        <TextBlock TextWrapping="Wrap" Margin="14 0" Foreground="Firebrick" Text="{Binding Error^}" IsVisible="{Binding Error^, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         <ProgressControl CurrentTemplate="{StaticResource DoubleToBytesTemplate}" TotalTemplate="{StaticResource DoubleToBytesTemplate}" Progress="{Binding Progress^}" IsVisible="{Binding Install.IsExecuting^, FallbackValue=False}" />
     </StackPanel>
 
