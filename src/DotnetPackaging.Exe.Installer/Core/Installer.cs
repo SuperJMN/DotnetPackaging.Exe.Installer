@@ -1,5 +1,4 @@
 using CSharpFunctionalExtensions;
-using System.Text.Json;
 using Serilog;
 using Zafiro.DivineBytes;
 using Path = System.IO.Path;
@@ -42,7 +41,7 @@ internal static class Installer
         
         try
         {
-            var uninstallDir = Path.Combine(targetDir, "Uninstall");
+            var uninstallDir = Path.Combine(targetDir, InstallDirectory.UninstallFolderName);
             Directory.CreateDirectory(uninstallDir);
             PersistMetadata(uninstallDir, meta);
             await PersistLogo(uninstallDir, logo);
@@ -69,7 +68,8 @@ internal static class Installer
                 targetDir,
                 $"\"{uninstallerPath.Value}\" --uninstall",
                 mainExePath,
-                payloadSizeBytes);
+                payloadSizeBytes)
+                .TapError(error => Log.Error("{Error}", error));
         }
         catch (Exception ex)
         {
@@ -81,9 +81,7 @@ internal static class Installer
     {
         try
         {
-            var metadataPath = Path.Combine(directory, "metadata.json");
-            var json = JsonSerializer.Serialize(meta);
-            File.WriteAllText(metadataPath, json);
+            InstallDirectory.WriteMetadata(directory, meta);
         }
         catch
         {
@@ -98,7 +96,7 @@ internal static class Installer
             return;
         }
 
-        var written = await logo.Value.WriteTo(Path.Combine(directory, "logo.png")).ConfigureAwait(false);
+        var written = await logo.Value.WriteTo(Path.Combine(directory, InstallDirectory.LogoFileName)).ConfigureAwait(false);
         if (written.IsFailure)
         {
             Log.Warning("Failed to persist logo to {Directory}: {Error}", directory, written.Error);

@@ -13,22 +13,19 @@ public partial class LocationViewModel : ReactiveValidationObject, IValidatable,
     [Reactive]
     private string? installDirectory;
 
-    public LocationViewModel(IFolderPickerService folderPicker, string? defaultInstallDirectory = null)
+    public LocationViewModel(IFolderPickerService folderPicker, InstallerMetadata metadata)
     {
         // Allow rooted paths even if they don't exist yet; the installer will create them
         this.ValidationRule<LocationViewModel, string>(model => model.InstallDirectory, IsValidPath, "Path is not valid. Please choose a valid path.");
 
-        if (!string.IsNullOrWhiteSpace(defaultInstallDirectory))
-        {
-            InstallDirectory = defaultInstallDirectory;
-        }
+        InstallDirectory = Core.InstallDirectory.CurrentOrDefaultFor(metadata);
 
         Browse = ReactiveCommand.CreateFromTask(async () =>
         {
             var path = await folderPicker.PickFolder();
             if (!string.IsNullOrWhiteSpace(path))
             {
-                InstallDirectory = path;
+                InstallDirectory = Core.InstallDirectory.ForPickedFolder(path, metadata);
             }
         }).Enhance();
     }
@@ -37,7 +34,7 @@ public partial class LocationViewModel : ReactiveValidationObject, IValidatable,
 
     private static bool IsValidPath(string? s)
     {
-        return !string.IsNullOrWhiteSpace(s) && Path.IsPathRooted(s);
+        return !string.IsNullOrWhiteSpace(s) && Path.IsPathFullyQualified(s);
     }
 
     public IObservable<bool> IsValid => this.IsValid();

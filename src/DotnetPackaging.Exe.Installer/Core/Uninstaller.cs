@@ -1,5 +1,5 @@
-using System.IO;
 using CSharpFunctionalExtensions;
+using Serilog;
 
 namespace DotnetPackaging.Exe.Installer.Core;
 
@@ -9,58 +9,39 @@ internal static class Uninstaller
     {
         return Result.Try(() =>
             {
-                RemoveInstallationDirectory(installation.InstallDirectory);
+                RemoveInstalledFiles(installation.InstallDirectory);
                 ShortcutService.TryDeleteDesktopShortcut(metadata.ApplicationName, installation.ExecutablePath);
                 ShortcutService.TryDeleteStartMenuShortcut(metadata.ApplicationName, installation.ExecutablePath);
                 return new UninstallationResult(metadata, installation.InstallDirectory);
             }, ex => $"Failed to uninstall application: {ex.Message}")
             .Bind(result => InstallationRegistry.Remove(metadata.AppId).Map(() => result))
-            .Tap(() => WindowsRegistryService.Remove(metadata.AppId));
+            .Tap(() => WindowsRegistryService.Remove(metadata.AppId)
+                .TapError(error => Log.Warning("{Error}", error)));
     }
 
-    private static void RemoveInstallationDirectory(string path)
+    private static void RemoveInstalledFiles(string directory)
     {
-        if (!Directory.Exists(path))
+        InstalledFiles.Load(directory).Match(
+            files => files.Delete(directory),
+            () => Log.Warning("There is no list of installed files in {Directory}, so its files are kept", directory));
+
+        // When the uninstaller runs from this folder, SelfDestruct deletes it afterwards
+        var uninstallFolder = Path.Combine(directory, InstallDirectory.UninstallFolderName);
+        if (!string.Equals(Path.GetDirectoryName(Environment.ProcessPath), Path.GetFullPath(uninstallFolder), StringComparison.OrdinalIgnoreCase))
+        {
+            DeleteFolder(uninstallFolder, recursive: true);
+            DeleteFolder(directory, recursive: false);
+        }
+    }
+
+    private static void DeleteFolder(string folder, bool recursive)
+    {
+        if (!Directory.Exists(folder) || (!recursive && Directory.EnumerateFileSystemEntries(folder).Any()))
         {
             return;
         }
 
-        var runningDir = Environment.ProcessPath is not null 
-            ? Path.GetDirectoryName(Environment.ProcessPath) 
-            : null;
-
-        foreach (var directory in Directory.GetDirectories(path))
-        {
-            // If we are running from a subdirectory (e.g. "Uninstall"), don't delete it yet.
-            // It will be removed by SelfDestruct.
-            if (runningDir is not null && string.Equals(directory, runningDir, System.StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            try 
-            {
-                Directory.Delete(directory, true);
-            }
-            catch
-            {
-                // Best effort
-            }
-        }
-
-        foreach (var file in Directory.GetFiles(path))
-        {
-            try
-            {
-                File.Delete(file);
-            }
-            catch
-            {
-                // Best effort
-            }
-        }
-        
-        // We don't delete 'path' itself here because it might contain the runningDir.
-        // SelfDestruct will handle the final cleanup of 'path'.
+        Result.Try(() => Directory.Delete(folder, recursive))
+            .TapError(error => Log.Warning("Could not delete {Folder}: {Error}", folder, error));
     }
 }

@@ -14,12 +14,13 @@ internal static class WindowsRegistryService
     {
         return Result.Try(() =>
         {
-            using var key = Registry.CurrentUser.CreateSubKey(System.IO.Path.Combine(UninstallKey, appId));
+            using var key = Registry.CurrentUser.CreateSubKey(KeyFor(appId));
             key.SetValue("DisplayName", applicationName);
             key.SetValue("DisplayVersion", version);
             key.SetValue("Publisher", publisher);
             key.SetValue("InstallLocation", installLocation);
             key.SetValue("UninstallString", uninstallString);
+            key.SetValue("QuietUninstallString", $"{uninstallString} --silent");
             key.SetValue("DisplayIcon", displayIcon);
             key.SetValue("NoModify", 1);
             key.SetValue("NoRepair", 1);
@@ -32,11 +33,19 @@ internal static class WindowsRegistryService
         }, ex => $"Failed to create registry keys: {ex.Message}");
     }
 
+    // Without an id, this would be the key that holds the entries of every application
+    private static string KeyFor(string appId)
+    {
+        return string.IsNullOrWhiteSpace(appId)
+            ? throw new ArgumentException("The application has no id.", nameof(appId))
+            : System.IO.Path.Combine(UninstallKey, appId);
+    }
+
     public static Result Remove(string appId)
     {
         return Result.Try(() =>
         {
-            Registry.CurrentUser.DeleteSubKeyTree(System.IO.Path.Combine(UninstallKey, appId), throwOnMissingSubKey: false);
+            Registry.CurrentUser.DeleteSubKeyTree(KeyFor(appId), throwOnMissingSubKey: false);
         }, ex => $"Failed to remove registry keys: {ex.Message}");
     }
 }

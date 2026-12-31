@@ -45,6 +45,7 @@
     <ItemGroup>
         <PackageReference Include="Avalonia.Win32" />
         <PackageReference Include="Avalonia.Skia" />
+        <PackageReference Include="Avalonia.HarfBuzz" />
         <PackageReference Include="Avalonia.Themes.Fluent" />
         <PackageReference Include="ReactiveProperty" />
         <PackageReference Include="ReactiveUI.Avalonia" />

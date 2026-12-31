@@ -257,29 +257,30 @@ internal static class PayloadExtractor
 
     public static Result CopyContentTo(InstallerPayload payload, string targetDirectory, IObserver<Progress>? progressObserver)
     {
+        return Result.Try(() => ContentFiles(payload), ex => $"Error reading payload content: {ex.Message}")
+            .Bind(files => InstallDirectory.Prepare(targetDirectory, payload.Metadata, files))
+            .Bind(() => ExtractContentTo(payload, targetDirectory, progressObserver));
+    }
+
+    private static IReadOnlyCollection<string> ContentFiles(InstallerPayload payload)
+    {
+        using var archive = payload.OpenArchive();
+        return archive.Entries
+            .Where(entry => IsContentEntry(entry) && !IsDirectoryEntry(entry))
+            .Select(entry => TryGetRelativeContentPath(entry.FullName, out var relativePath) ? relativePath : string.Empty)
+            .Where(path => path.Length > 0)
+            .ToList();
+    }
+
+    private static Result ExtractContentTo(InstallerPayload payload, string targetDirectory, IObserver<Progress>? progressObserver)
+    {
         return Result.Try(() =>
         {
-            if (Directory.Exists(targetDirectory))
-            {
-                Log.Information("Target directory exists, attempting to remove or rename: {Directory}", targetDirectory);
-                TryRemoveOrRenameDirectory(targetDirectory);
-            }
-
-            Directory.CreateDirectory(targetDirectory);
-
             using var archive = payload.OpenArchive();
 
             var contentEntries = archive.Entries
                 .Where(IsContentEntry)
                 .ToList();
-
-            try 
-            { 
-                File.WriteAllText(
-                    System.IO.Path.Combine(targetDirectory, "install_debug.log"), 
-                    $"Found {contentEntries.Count} entries to extract from {archive.Entries.Count} total entries.\nTarget: {targetDirectory}\n"); 
-            } 
-            catch { }
 
             var fileEntries = contentEntries.Where(entry => !IsDirectoryEntry(entry)).ToList();
             long totalBytes = payload.ContentSizeBytes;
@@ -289,7 +290,7 @@ internal static class PayloadExtractor
             }
             long safeTotal = totalBytes == 0 ? 1 : totalBytes;
             long copiedBytes = 0;
-            var targetRoot = System.IO.Path.GetFullPath(targetDirectory);
+            var targetRoot = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(targetDirectory)) + System.IO.Path.DirectorySeparatorChar;
 
             foreach (var entry in contentEntries)
             {
@@ -527,139 +528,6 @@ internal static class PayloadExtractor
         catch
         {
             // Best-effort cleanup
-        }
-    }
-
-    private static void TryRemoveOrRenameDirectory(string directory)
-    {
-        // First try to delete normally
-        try
-        {
-            Directory.Delete(directory, true);
-            Log.Information("Successfully deleted directory: {Directory}", directory);
-            return;
-        }
-        catch (Exception ex)
-        {
-            Log.Warning("Cannot delete directory (may be locked): {Error}. Attempting to rename...", ex.Message);
-        }
-
-        // If delete fails, try to rename it
-        for (int attempt = 1; attempt <= 5; attempt++)
-        {
-            try
-            {
-                var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                var renamed = $"{directory}.old-{timestamp}-{attempt}";
-                Directory.Move(directory, renamed);
-                Log.Information("Directory renamed to: {RenamedDirectory}", renamed);
-                
-                // Schedule deletion on reboot
-                ScheduleDirectoryDeletionOnReboot(renamed);
-                return;
-            }
-            catch (Exception ex) when (attempt < 5)
-            {
-                Log.Warning("Attempt {Attempt}/5 to rename directory failed: {Error}", attempt, ex.Message);
-                Thread.Sleep(200);
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "Failed to rename directory after 5 attempts");
-                throw new InvalidOperationException(
-                    $"Cannot remove or rename existing installation directory '{directory}'. " +
-                    $"Please close any programs using files in this directory (including Windows Explorer) and try again.", 
-                    ex);
-            }
-        }
-    }
-
-    private static void ScheduleDirectoryDeletionOnReboot(string directory)
-    {
-        try
-        {
-            // Mark for deletion on next reboot using MoveFileEx
-            // This is a best-effort operation
-            Log.Information("Scheduling directory for deletion on reboot: {Directory}", directory);
-            
-            // Recursively mark all files and subdirectories
-            foreach (var file in Directory.GetFiles(directory, "*", SearchOption.AllDirectories))
-            {
-                try
-                {
-                    if (!MoveFileEx(file, null, MoveFileFlags.DelayUntilReboot))
-                    {
-                        Log.Debug("Could not schedule file for deletion: {File}", file);
-                    }
-                }
-                catch { /* best effort */ }
-            }
-            
-            // Mark the directory itself
-            if (!MoveFileEx(directory, null, MoveFileFlags.DelayUntilReboot))
-            {
-                Log.Debug("Could not schedule directory for deletion: {Directory}", directory);
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Failed to schedule deletion on reboot for: {Directory}", directory);
-        }
-    }
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern bool MoveFileEx(string lpExistingFileName, string? lpNewFileName, MoveFileFlags dwFlags);
-
-    [Flags]
-    private enum MoveFileFlags
-    {
-        DelayUntilReboot = 0x4
-    }
-
-    private static void TryDeleteDirectoryWithRetry(string directory, int maxAttempts = 3)
-    {
-        for (int attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            try
-            {
-                if (!Directory.Exists(directory))
-                {
-                    Log.Information("Directory already deleted: {Directory}", directory);
-                    return;
-                }
-
-                // First try to remove read-only attributes from all files
-                foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
-                {
-                    try
-                    {
-                        var attrs = File.GetAttributes(file);
-                        if ((attrs & FileAttributes.ReadOnly) == FileAttributes.ReadOnly)
-                        {
-                            File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
-                        }
-                    }
-                    catch { /* Best effort */ }
-                }
-
-                Directory.Delete(directory, true);
-                Log.Information("Successfully deleted directory: {Directory}", directory);
-                return;
-            }
-            catch (Exception ex) when (attempt < maxAttempts)
-            {
-                Log.Warning("Attempt {Attempt}/{MaxAttempts} to delete directory failed: {Error}. Retrying...", 
-                    attempt, maxAttempts, ex.Message);
-                Thread.Sleep(500 * attempt); // Exponential backoff: 500ms, 1000ms
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "Failed to delete directory after {Attempts} attempts: {Directory}", 
-                    maxAttempts, directory);
-                throw new InvalidOperationException(
-                    $"Cannot delete existing installation directory. Please close any programs that may be using files in '{directory}' and try again.", 
-                    ex);
-            }
         }
     }
 
